@@ -11,6 +11,7 @@ struct TodayView: View {
     @State private var started = false
     @State private var again: [String] = []
     @State private var doneCount = 0
+    @State private var pendingStart = false
 
     private var current: Word? {
         guard idx < queue.count else { return nil }
@@ -47,7 +48,12 @@ struct TodayView: View {
                 }
             }
         }
-        .onAppear { if !started { build() } }
+        .onChange(of: lib.loading) { _, isLoading in
+            if !isLoading && pendingStart {
+                pendingStart = false
+                build()
+            }
+        }
     }
 
     // MARK: 开始页
@@ -345,6 +351,11 @@ struct TodayView: View {
     private func build(force: Bool = false) {
         lib.loadIfNeeded()
         if force { speech.stop() }
+        // 词库还没装载完：先记下意图，等加载完成后由 onChange 重新触发
+        if lib.loading || lib.words.isEmpty {
+            pendingStart = true
+            return
+        }
         let due = store.dueIDs()
         let quota = max(0, store.settings.dailyNew - store.todayNewLearned)
         let new = quota > 0 ? store.newIDs(from: lib, limit: quota) : []

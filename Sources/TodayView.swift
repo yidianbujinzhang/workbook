@@ -1,0 +1,390 @@
+import SwiftUI
+
+struct TodayView: View {
+    @EnvironmentObject var lib: Library
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var speech: Speech
+
+    @State private var queue: [String] = []
+    @State private var idx = 0
+    @State private var revealed = false
+    @State private var started = false
+    @State private var again: [String] = []
+    @State private var doneCount = 0
+
+    private var current: Word? {
+        guard idx < queue.count else { return nil }
+        return lib.word(queue[idx])
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color(.systemGroupedBackground).ignoresSafeArea()
+
+                if lib.loading {
+                    ProgressView()
+                } else if !started {
+                    startPanel
+                } else if idx >= queue.count {
+                    donePanel
+                } else if let w = current {
+                    studyPanel(w)
+                } else {
+                    donePanel
+                }
+            }
+            .navigationTitle("今日")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        build(force: true)
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(store.dueCount + store.settings.dailyNew == 0)
+                }
+            }
+        }
+        .onAppear { if !started { build() } }
+    }
+
+    // MARK: 开始页
+
+    private var startPanel: some View {
+        VStack(spacing: 22) {
+            Spacer()
+            Image(systemName: "sun.max.fill")
+                .font(.system(size: 54))
+                .foregroundStyle(.orange.gradient)
+            VStack(spacing: 6) {
+                Text("今天要学的")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Text("\(store.dueCount + max(0, store.settings.dailyNew - store.todayNewLearned)) 个词")
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
+            }
+            HStack(spacing: 12) {
+                StatBox(value: "\(store.dueCount)", title: "待复习", tint: .orange)
+                StatBox(value: "\(store.todayCount)", title: "今日已学", tint: .green)
+                StatBox(value: "\(store.streak)", title: "连续天", tint: .pink)
+            }
+            .padding(.horizontal, 24)
+            Spacer()
+            Button {
+                build(force: true)
+            } label: {
+                Text("开始学习")
+            }
+            .buttonStyle(BigButtonStyle())
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+        }
+    }
+
+    // MARK: 学习页
+
+    private func studyPanel(_ w: Word) -> some View {
+        VStack(spacing: 0) {
+            // 进度条
+            HStack(spacing: 10) {
+                ProgressView(value: Double(idx), total: Double(max(queue.count, 1)))
+                    .tint(.accentColor)
+                Text("\(idx + 1)/\(queue.count)")
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 4)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    cardHeader(w)
+                    if revealed {
+                        Divider().padding(.vertical, 14)
+                        detail(w)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(.secondarySystemGroupedBackground),
+                            in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+
+            bottomBar(w)
+        }
+    }
+
+    private func cardHeader(_ w: Word) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                LevelBadge(level: w.level)
+                Chip(text: Topic.name(w.tp))
+                Spacer()
+                if store.state(w.id).seen > 0 {
+                    Text("第 \(store.state(w.id).seen + 1) 次")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            Text(w.w)
+                .font(.system(size: 40, weight: .bold, design: .rounded))
+                .textSelection(.enabled)
+                .minimumScaleFactor(0.6)
+                .lineLimit(2)
+
+            HStack(spacing: 10) {
+                Button {
+                    speech.say(w.w, accent: store.settings.accent)
+                    Haptics.tap()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "speaker.wave.2.fill")
+                        Text(store.settings.accent == "uk" ? "英 /\(w.uk)/" : "美 /\(w.us)/")
+                            .font(.system(size: 13))
+                    }
+                    .foregroundStyle(.tint)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    speech.say(w.w, accent: store.settings.accent, slow: true)
+                } label: {
+                    Image(systemName: "tortoise.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .padding(7)
+                        .background(Color(.tertiarySystemFill), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func detail(_ w: Word) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            // 释义
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(w.zh) { s in
+                    HStack(alignment: .top, spacing: 6) {
+                        Text(s.p)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.tint)
+                            .frame(width: 34, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(s.z)
+                                .font(.system(size: 17))
+                            if store.settings.showEN && !s.e.isEmpty {
+                                Text(s.e)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 例句
+            if let ex = w.ex.first {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("例句")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            speech.say(ex.e, accent: store.settings.accent)
+                        } label: {
+                            Image(systemName: "play.circle.fill")
+                                .foregroundStyle(.tint)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Text(ex.e)
+                        .font(.system(size: 15))
+                        .italic()
+                    Text(ex.z)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(.tertiarySystemFill),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+
+            // 搭配
+            if !w.col.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("常用搭配")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(w.col.prefix(4), id: \.self) { c in
+                        let parts = c.components(separatedBy: "｜")
+                        HStack(alignment: .top, spacing: 8) {
+                            Text(parts.first ?? c)
+                                .font(.system(size: 14, weight: .medium))
+                            if parts.count > 1 {
+                                Text(parts[1])
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 辨析
+            if !w.tip.isEmpty {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "lightbulb.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.yellow)
+                    Text(w.tip)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.yellow.opacity(0.10),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+    }
+
+    private func bottomBar(_ w: Word) -> some View {
+        VStack(spacing: 10) {
+            if !revealed {
+                Button {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                        revealed = true
+                    }
+                    if store.settings.autoSpeak {
+                        speech.say(w.w, accent: store.settings.accent)
+                    }
+                    Haptics.tap()
+                } label: {
+                    Text("显示释义")
+                }
+                .buttonStyle(BigButtonStyle())
+            } else {
+                HStack(spacing: 8) {
+                    gradeButton(0, color: .red)
+                    gradeButton(3, color: .orange)
+                    gradeButton(4, color: .blue)
+                    gradeButton(5, color: .green)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
+        .padding(.top, 4)
+    }
+
+    private func gradeButton(_ g: Int, color: Color) -> some View {
+        let (label, icon) = SM2.gradeLabel(g)
+        return Button {
+            grade(g)
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(label)
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(color)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 11)
+            .background(color.opacity(0.13),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: 完成页
+
+    private var donePanel: some View {
+        VStack(spacing: 20) {
+            Spacer()
+            Image(systemName: "checkmark.seal.fill")
+                .font(.system(size: 58))
+                .foregroundStyle(.green.gradient)
+            Text("这一轮学完了")
+                .font(.system(size: 22, weight: .bold, design: .rounded))
+            Text("本次完成 \(doneCount) 个词 · 今天累计 \(store.todayCount) 个")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                StatBox(value: "\(store.streak)", title: "连续学习天数", tint: .pink)
+                StatBox(value: "\(store.masteredCount)", title: "已掌握", tint: .green)
+            }
+            .padding(.horizontal, 24)
+            Spacer()
+            Button {
+                build(force: true)
+            } label: {
+                Text("再来一轮")
+            }
+            .buttonStyle(BigButtonStyle(color: .green))
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+        }
+    }
+
+    // MARK: 逻辑
+
+    private func build(force: Bool = false) {
+        lib.loadIfNeeded()
+        if force { speech.stop() }
+        let due = store.dueIDs()
+        let quota = max(0, store.settings.dailyNew - store.todayNewLearned)
+        let new = quota > 0 ? store.newIDs(from: lib, limit: quota) : []
+        var q = Array(due.prefix(store.settings.reviewLimit))
+        q.append(contentsOf: new)
+        queue = q
+        idx = 0
+        revealed = false
+        again = []
+        doneCount = 0
+        started = true
+        if q.isEmpty {
+            Haptics.success()
+        }
+    }
+
+    private func grade(_ g: Int) {
+        guard idx < queue.count else { return }
+        let id = queue[idx]
+        store.record(id, grade: g)
+        doneCount += 1
+        if g == 0 { again.append(id) }
+        speech.stop()
+
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) {
+            revealed = false
+            if idx + 1 < queue.count {
+                idx += 1
+            } else if !again.isEmpty {
+                queue = again
+                again = []
+                idx = 0
+            } else {
+                idx = queue.count
+            }
+        }
+        switch g {
+        case 0: Haptics.warn()
+        case 5: Haptics.success()
+        default: Haptics.tap()
+        }
+    }
+}

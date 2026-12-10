@@ -1,0 +1,357 @@
+import SwiftUI
+
+struct AtlasView: View {
+    @EnvironmentObject var lib: Library
+    @EnvironmentObject var store: Store
+
+    @State private var q = ""
+    @State private var level: Level?
+    @State private var showCount = 250
+
+    private var source: [Word] {
+        lib.search(q, level: level)
+    }
+
+    private var shown: [Word] {
+        Array(source.prefix(showCount))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if lib.loading {
+                    ProgressView("装载词库…")
+                } else if let e = lib.errorMessage {
+                    Text(e).foregroundStyle(.red).padding()
+                } else {
+                    list
+                }
+            }
+            .navigationTitle("词库")
+            .navigationBarTitleDisplayMode(.large)
+            .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: "搜英文或中文释义")
+            .onChange(of: q) { _, _ in showCount = 250 }
+            .onChange(of: level) { _, _ in showCount = 250 }
+        }
+    }
+
+    private var list: some View {
+        ScrollView {
+            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                Section {
+                    ForEach(shown) { w in
+                        NavigationLink {
+                            WordDetailView(word: w)
+                        } label: {
+                            row(w)
+                        }
+                        .buttonStyle(.plain)
+                        Divider().padding(.leading, 16)
+                    }
+
+                    if source.count > showCount {
+                        Button {
+                            showCount += 250
+                        } label: {
+                            Text("加载更多（剩余 \(source.count - showCount)）")
+                                .font(.subheadline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                        }
+                    }
+                } header: {
+                    header
+                }
+            }
+            .padding(.bottom, 24)
+        }
+        .background(Color(.systemGroupedBackground))
+    }
+
+    private var header: some View {
+        VStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    levelChip(nil, "全部")
+                    ForEach(Level.allCases) { lv in
+                        levelChip(lv, lv.label)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 2)
+            }
+            HStack {
+                Text(q.isEmpty ? "共 \(source.count) 词" : "找到 \(source.count) 个")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if let lv = level {
+                    Text("\(lv.label) · \(lv.cn)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(LevelColor.of(lv))
+                } else {
+                    Text("全部等级")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 6)
+        }
+        .padding(.top, 4)
+        .background(.bar)
+    }
+
+    private func levelChip(_ lv: Level?, _ title: String) -> some View {
+        let on = level == lv
+        let color = lv.map { LevelColor.of($0) } ?? .accentColor
+        return Button {
+            withAnimation(.easeOut(duration: 0.15)) { level = lv }
+            Haptics.tap()
+        } label: {
+            Text(title)
+                .font(.system(size: 13, weight: on ? .bold : .medium))
+                .foregroundStyle(on ? .white : .primary)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 6)
+                .background(on ? color : Color(.tertiarySystemFill),
+                            in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func row(_ w: Word) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(w.w)
+                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.primary)
+                    if store.state(w.id).seen > 0 {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.green)
+                    }
+                }
+                if let s = w.primary {
+                    Text((s.p.isEmpty ? "" : s.p + " ") + s.z)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+            LevelBadge(level: w.level)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+}
+
+// MARK: - 词条详情
+
+struct WordDetailView: View {
+    let word: Word
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var speech: Speech
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                header
+                senses
+                if !word.col.isEmpty { collocations }
+                if !word.fam.isEmpty { family }
+                if !word.ex.isEmpty { examples }
+                tips
+                status
+            }
+            .padding(20)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle(word.w)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if store.settings.autoSpeak {
+                speech.say(word.w, accent: store.settings.accent)
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                LevelBadge(level: word.level)
+                Chip(text: Topic.name(word.tp))
+            }
+            Text(word.w)
+                .font(.system(size: 36, weight: .bold, design: .rounded))
+                .textSelection(.enabled)
+
+            HStack(spacing: 8) {
+                speakChip("美", "/\(word.us)/", "us")
+                speakChip("英", "/\(word.uk)/", "uk")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func speakChip(_ tag: String, _ phone: String, _ accent: String) -> some View {
+        Button {
+            speech.say(word.w, accent: accent)
+            Haptics.tap()
+        } label: {
+            HStack(spacing: 4) {
+                Text(tag).font(.system(size: 11, weight: .bold))
+                Text(phone.isEmpty || phone == "//" ? "—" : phone)
+                    .font(.system(size: 13))
+                Image(systemName: "speaker.wave.1.fill").font(.system(size: 10))
+            }
+            .foregroundStyle(.tint)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.accentColor.opacity(0.12), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var senses: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("释义")
+            ForEach(word.zh) { s in
+                HStack(alignment: .top, spacing: 7) {
+                    Text(s.p)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.tint)
+                        .frame(width: 36, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(s.z).font(.system(size: 16))
+                        if !s.e.isEmpty {
+                            Text(s.e)
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var collocations: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("常用搭配")
+            ForEach(word.col, id: \.self) { c in
+                let p = c.components(separatedBy: "｜")
+                HStack(alignment: .top, spacing: 8) {
+                    Text(p.first ?? c).font(.system(size: 14, weight: .medium))
+                    if p.count > 1 {
+                        Text(p[1]).font(.system(size: 13)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+            }
+        }
+    }
+
+    private var family: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("词族")
+            ForEach(word.fam, id: \.self) { f in
+                Text(f).font(.system(size: 14))
+            }
+        }
+    }
+
+    private var examples: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("例句")
+            ForEach(word.ex) { ex in
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .top) {
+                        Text(ex.e).font(.system(size: 15)).italic()
+                        Spacer(minLength: 8)
+                        Button {
+                            speech.say(ex.e, accent: store.settings.accent)
+                        } label: {
+                            Image(systemName: "play.circle.fill")
+                                .foregroundStyle(.tint)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if !ex.z.isEmpty {
+                        Text(ex.z).font(.system(size: 13)).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(.secondarySystemGroupedBackground),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+    }
+
+    @ViewBuilder private var tips: some View {
+        if !word.tip.isEmpty {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "lightbulb.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.yellow)
+                Text(word.tip)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.yellow.opacity(0.12),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        if let syn = word.syn, !syn.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                sectionTitle("近义词")
+                Text(syn.joined(separator: " · "))
+                    .font(.system(size: 14))
+            }
+        }
+    }
+
+    private var status: some View {
+        let s = store.state(word.id)
+        return VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("学习记录")
+            if s.seen == 0 {
+                Text("还没学过").font(.system(size: 14)).foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 16) {
+                    infoItem("已学", "\(s.seen) 次")
+                    infoItem("间隔", "\(s.interval) 天")
+                    infoItem("次数", "\(s.reps)")
+                }
+                Text("下次复习：\(s.due.formatted(date: .abbreviated, time: .omitted))")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func infoItem(_ t: String, _ v: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(v).font(.system(size: 15, weight: .semibold, design: .rounded))
+            Text(t).font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+    }
+
+    private func sectionTitle(_ t: String) -> some View {
+        Text(t)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.secondary)
+    }
+}

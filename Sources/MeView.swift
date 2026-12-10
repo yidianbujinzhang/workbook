@@ -131,7 +131,7 @@ struct MeView: View {
                 } label: {
                     Image(systemName: "plus.circle.fill")
                         .font(.system(size: 20))
-                        .foregroundStyle(.accentColor)
+                        .foregroundStyle(.tint)
                 }
                 .buttonStyle(.plain)
             }

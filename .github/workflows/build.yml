@@ -53,6 +53,13 @@ jobs:
             exit 1
           fi
           echo "找到: $APP"
+          # 硬校验：词库必须在包里，否则装上去就是空壳
+          if [ ! -f "$APP/words.json" ]; then
+            echo "::error::words.json 没打进 App 包"
+            ls -la "$APP" | head -30
+            exit 1
+          fi
+          echo "词库大小: $(du -h "$APP/words.json" | cut -f1)"
           mkdir -p out/Payload
           cp -R "$APP" out/Payload/
           cd out

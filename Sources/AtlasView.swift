@@ -207,6 +207,7 @@ struct WordDetailView: View {
             VStack(alignment: .leading, spacing: 20) {
                 header
                 senses
+                grammar
                 if !word.col.isEmpty { collocations }
                 if !word.fam.isEmpty { family }
                 if !word.ex.isEmpty { examples }
@@ -303,6 +304,61 @@ struct WordDetailView: View {
         }
     }
 
+    private var grammar: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                sectionTitle("用法 · 语法")
+                Spacer()
+                ForEach(Grammar.tags(for: word), id: \.self) { t in
+                    Text(t)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.orange.opacity(0.13), in: Capsule())
+                }
+            }
+
+            let fs = Grammar.forms(for: word)
+            if !fs.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(fs) { f in
+                        HStack(spacing: 8) {
+                            Text(f.label)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 82, alignment: .leading)
+                            Text(f.value)
+                                .font(.system(size: 14, weight: .medium, design: .rounded))
+                            Spacer()
+                        }
+                        .padding(.vertical, 5)
+                    }
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 3)
+                .background(Color(.tertiarySystemFill),
+                            in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            }
+
+            if !word.tip.isEmpty {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "lightbulb.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.yellow)
+                    Text(word.tip)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.yellow.opacity(0.10),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+    }
+
     private var collocations: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionTitle("常用搭配")
@@ -357,20 +413,6 @@ struct WordDetailView: View {
     }
 
     @ViewBuilder private var tips: some View {
-        if !word.tip.isEmpty {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "lightbulb.fill")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.yellow)
-                Text(word.tip)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.yellow.opacity(0.12),
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
         if let syn = word.syn, !syn.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 sectionTitle("近义词")

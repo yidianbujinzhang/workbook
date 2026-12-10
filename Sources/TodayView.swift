@@ -220,6 +220,62 @@ struct TodayView: View {
                 }
             }
 
+            // 用法 · 语法
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Text("用法 · 语法")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    ForEach(Grammar.tags(for: w), id: \.self) { t in
+                        Text(t)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.orange.opacity(0.13), in: Capsule())
+                    }
+                }
+
+                let fs = Grammar.forms(for: w)
+                if !fs.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(fs) { f in
+                            HStack(spacing: 8) {
+                                Text(f.label)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 82, alignment: .leading)
+                                Text(f.value)
+                                    .font(.system(size: 14, weight: .medium, design: .rounded))
+                                Spacer()
+                            }
+                            .padding(.vertical, 5)
+                        }
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 3)
+                    .background(Color(.tertiarySystemFill),
+                                in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+
+                if !w.tip.isEmpty {
+                    HStack(alignment: .top, spacing: 7) {
+                        Image(systemName: "lightbulb.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.yellow)
+                        Text(w.tip)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.yellow.opacity(0.10),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+
             // 例句
             if let ex = w.ex.first {
                 VStack(alignment: .leading, spacing: 6) {
@@ -270,21 +326,6 @@ struct TodayView: View {
                 }
             }
 
-            // 辨析
-            if !w.tip.isEmpty {
-                HStack(alignment: .top, spacing: 7) {
-                    Image(systemName: "lightbulb.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.yellow)
-                    Text(w.tip)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(11)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.yellow.opacity(0.10),
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
         }
     }
 

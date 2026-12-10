@@ -20,8 +20,9 @@ targets:
     sources:
       - path: Sources
       - path: Resources/Assets.xcassets
-    resources:
       - path: Resources/words.json
+        buildPhase: resources
+
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zhy.wordbook

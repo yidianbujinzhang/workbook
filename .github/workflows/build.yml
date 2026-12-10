@@ -1,0 +1,68 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 显示环境
+        run: |
+          xcodebuild -version
+          echo "---"
+          sw_vers
+
+      - name: 安装 XcodeGen
+        run: |
+          brew install xcodegen || brew upgrade xcodegen
+          xcodegen --version
+
+      - name: 生成 Xcode 工程
+        run: xcodegen generate
+
+      - name: 编译（不签名）
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project WordBook.xcodeproj \
+            -scheme WordBook \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: 打包成 ipa
+        run: |
+          APP=$(find build/Build/Products -maxdepth 3 -name "WordBook.app" -type d | head -1)
+          if [ -z "$APP" ]; then
+            echo "::error::没找到 WordBook.app，编译未产出"
+            find build -maxdepth 4 -type d | head -40
+            exit 1
+          fi
+          echo "找到: $APP"
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          cd out
+          zip -qry WordBook.ipa Payload
+          ls -lh WordBook.ipa
+
+      - name: 上传 ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: WordBook-ipa
+          path: out/WordBook.ipa
+          if-no-files-found: error
+          retention-days: 30

@@ -6,10 +6,15 @@ struct AtlasView: View {
 
     @State private var q = ""
     @State private var level: Level?
+    @State private var onlyFav = false
     @State private var showCount = 250
 
     private var source: [Word] {
-        lib.search(q, level: level)
+        if onlyFav {
+            return store.favs.compactMap { lib.word($0) }
+                .sorted { $0.w.localizedStandardCompare($1.w) == .orderedAscending }
+        }
+        return lib.search(q, level: level)
     }
 
     private var shown: [Word] {
@@ -33,6 +38,7 @@ struct AtlasView: View {
                         prompt: "搜英文或中文释义")
             .onChange(of: q) { _, _ in showCount = 250 }
             .onChange(of: level) { _, _ in showCount = 250 }
+            .onChange(of: onlyFav) { _, _ in showCount = 250 }
         }
     }
 
@@ -73,6 +79,7 @@ struct AtlasView: View {
         VStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
+                    favChip
                     levelChip(nil, "全部")
                     ForEach(Level.allCases) { lv in
                         levelChip(lv, lv.label)
@@ -82,11 +89,16 @@ struct AtlasView: View {
                 .padding(.vertical, 2)
             }
             HStack {
-                Text(q.isEmpty ? "共 \(source.count) 词" : "找到 \(source.count) 个")
+                Text(onlyFav ? "生词本 \(source.count) 词"
+                             : (q.isEmpty ? "共 \(source.count) 词" : "找到 \(source.count) 个"))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                 Spacer()
-                if let lv = level {
+                if onlyFav {
+                    Text("只显示收藏")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                } else if let lv = level {
                     Text("\(lv.label) · \(lv.cn)")
                         .font(.system(size: 12))
                         .foregroundStyle(LevelColor.of(lv))
@@ -103,11 +115,30 @@ struct AtlasView: View {
         .background(.bar)
     }
 
+    private var favChip: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.15)) { onlyFav.toggle() }
+            Haptics.tap()
+        } label: {
+            Text(store.favCount > 0 ? "★ 生词本 \(store.favCount)" : "★ 生词本")
+                .font(.system(size: 13, weight: onlyFav ? .bold : .medium))
+                .foregroundStyle(onlyFav ? Color.white : Color.primary)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 6)
+                .background(onlyFav ? Color.orange : Color(.tertiarySystemFill),
+                            in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     private func levelChip(_ lv: Level?, _ title: String) -> some View {
-        let on = level == lv
+        let on = !onlyFav && level == lv
         let color = lv.map { LevelColor.of($0) } ?? .accentColor
         return Button {
-            withAnimation(.easeOut(duration: 0.15)) { level = lv }
+            withAnimation(.easeOut(duration: 0.15)) {
+                onlyFav = false
+                level = lv
+            }
             Haptics.tap()
         } label: {
             Text(title)
@@ -142,6 +173,16 @@ struct AtlasView: View {
                 }
             }
             Spacer()
+            if store.isFav(w.id) {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.yellow)
+            }
+            if store.isPicked(w.id) {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+            }
             LevelBadge(level: w.level)
             Image(systemName: "chevron.right")
                 .font(.system(size: 12, weight: .semibold))
@@ -177,6 +218,22 @@ struct WordDetailView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle(word.w)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    store.toggleFav(word.id)
+                    Haptics.tap()
+                } label: {
+                    Image(systemName: store.isFav(word.id) ? "star.fill" : "star")
+                }
+                Button {
+                    store.togglePick(word.id)
+                    Haptics.tap()
+                } label: {
+                    Image(systemName: store.isPicked(word.id) ? "pin.fill" : "pin")
+                }
+            }
+        }
         .onAppear {
             if store.settings.autoSpeak {
                 speech.say(word.w, accent: store.settings.accent)
@@ -327,6 +384,16 @@ struct WordDetailView: View {
         let s = store.state(word.id)
         return VStack(alignment: .leading, spacing: 8) {
             sectionTitle("学习记录")
+            if store.isPicked(word.id) {
+                Label("已加入今日计划，下次开始学习时优先出现", systemImage: "pin.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.orange)
+            }
+            if store.isFav(word.id) {
+                Label("已在生词本", systemImage: "star.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.yellow)
+            }
             if s.seen == 0 {
                 Text("还没学过").font(.system(size: 14)).foregroundStyle(.secondary)
             } else {

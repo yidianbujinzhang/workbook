@@ -95,17 +95,27 @@ struct AppSettings: Codable {
     var showEN: Bool = true
 }
 
+// MARK: - 生词本与今日计划
+
+struct PlanData: Codable {
+    var favs: [String] = []
+    var picks: [String] = []
+}
+
 // MARK: - 学习记录
 
 final class Store: ObservableObject {
     @Published private(set) var cards: [String: CardState] = [:]
     @Published var settings = AppSettings()
     @Published private(set) var history: [String: Int] = [:]
+    @Published private(set) var favs: Set<String> = []
+    @Published private(set) var picks: [String] = []
 
     private let dir: URL
     private var cardsURL: URL { dir.appendingPathComponent("cards.json") }
     private var settingsURL: URL { dir.appendingPathComponent("settings.json") }
     private var historyURL: URL { dir.appendingPathComponent("history.json") }
+    private var planURL: URL { dir.appendingPathComponent("plan.json") }
 
     init() {
         let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -130,6 +140,11 @@ final class Store: ObservableObject {
            let h = try? JSONDecoder().decode([String: Int].self, from: d) {
             history = h
         }
+        if let d = try? Data(contentsOf: planURL),
+           let p = try? JSONDecoder().decode(PlanData.self, from: d) {
+            favs = Set(p.favs)
+            picks = p.picks
+        }
     }
 
     private func saveCards() {
@@ -150,6 +165,71 @@ final class Store: ObservableObject {
         if let d = try? JSONEncoder().encode(history) {
             try? d.write(to: historyURL, options: .atomic)
         }
+    }
+
+    private func savePlan() {
+        let p = PlanData(favs: Array(favs), picks: picks)
+        if let d = try? JSONEncoder().encode(p) {
+            try? d.write(to: planURL, options: .atomic)
+        }
+    }
+
+    // MARK: 生词本 / 今日计划
+
+    func isFav(_ id: String) -> Bool { favs.contains(id) }
+
+    var favCount: Int { favs.count }
+
+    func toggleFav(_ id: String) {
+        if favs.contains(id) { favs.remove(id) } else { favs.insert(id) }
+        savePlan()
+    }
+
+    func isPicked(_ id: String) -> Bool { picks.contains(id) }
+
+    var pickCount: Int { picks.count }
+
+    func togglePick(_ id: String) {
+        if let i = picks.firstIndex(of: id) {
+            picks.remove(at: i)
+        } else {
+            picks.append(id)
+        }
+        savePlan()
+    }
+
+    /// 组装今日队列：手动计划 → 生词本 → 到期复习 → 自动新词
+    func buildQueue(from lib: Library, reviewLimit: Int) -> [String] {
+        let now = Date()
+        var seen = Set<String>()
+        var out: [String] = []
+        func push(_ ids: [String]) {
+            for id in ids where !seen.contains(id) && lib.word(id) != nil {
+                seen.insert(id)
+                out.append(id)
+            }
+        }
+
+        // 1. 手动挑的词，最高优先
+        push(picks)
+
+        // 2. 生词本里到期或没学过的
+        let favDue = favs.filter { id in
+            guard let c = cards[id] else { return true }
+            return c.seen == 0 || c.due <= now
+        }.sorted { a, b in
+            (cards[a]?.due ?? Date.distantPast) < (cards[b]?.due ?? Date.distantPast)
+        }
+        push(favDue)
+
+        // 3. 普通到期复习
+        push(dueIDs())
+
+        // 4. 自动排的新词
+        let quota = max(0, settings.dailyNew - todayNewLearned)
+        if quota > 0 { push(newIDs(from: lib, limit: quota)) }
+
+        return Array(out.prefix(max(reviewLimit, 20)))
     }
 
     // MARK: 查询
@@ -197,6 +277,11 @@ final class Store: ObservableObject {
         s = SM2.next(s, grade: grade)
         cards[id] = s
         saveCards()
+        // 学过的词从今日计划里摘掉
+        if let i = picks.firstIndex(of: id) {
+            picks.remove(at: i)
+            savePlan()
+        }
         bumpToday()
     }
 

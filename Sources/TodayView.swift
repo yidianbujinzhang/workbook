@@ -77,6 +77,18 @@ struct TodayView: View {
                 StatBox(value: "\(store.streak)", title: "连续天", tint: .pink)
             }
             .padding(.horizontal, 24)
+            if store.pickCount > 0 || store.favCount > 0 {
+                HStack(spacing: 16) {
+                    if store.pickCount > 0 {
+                        Label("手动计划 \(store.pickCount)", systemImage: "pin.fill")
+                    }
+                    if store.favCount > 0 {
+                        Label("生词本 \(store.favCount)", systemImage: "star.fill")
+                    }
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+            }
             Spacer()
             Button {
                 build(force: true)
@@ -132,6 +144,15 @@ struct TodayView: View {
                 LevelBadge(level: w.level)
                 Chip(text: Topic.name(w.tp))
                 Spacer()
+                Button {
+                    store.toggleFav(w.id)
+                    Haptics.tap()
+                } label: {
+                    Image(systemName: store.isFav(w.id) ? "star.fill" : "star")
+                        .font(.system(size: 15))
+                        .foregroundStyle(store.isFav(w.id) ? Color.yellow : Color.secondary)
+                }
+                .buttonStyle(.plain)
                 if store.state(w.id).seen > 0 {
                     Text("第 \(store.state(w.id).seen + 1) 次")
                         .font(.system(size: 11))
@@ -356,11 +377,7 @@ struct TodayView: View {
             pendingStart = true
             return
         }
-        let due = store.dueIDs()
-        let quota = max(0, store.settings.dailyNew - store.todayNewLearned)
-        let new = quota > 0 ? store.newIDs(from: lib, limit: quota) : []
-        var q = Array(due.prefix(store.settings.reviewLimit))
-        q.append(contentsOf: new)
+        let q = store.buildQueue(from: lib, reviewLimit: store.settings.reviewLimit)
         queue = q
         idx = 0
         revealed = false

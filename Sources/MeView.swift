@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct MeView: View {
     @EnvironmentObject var store: Store
@@ -101,17 +102,38 @@ struct MeView: View {
 
     private var settingsSection: some View {
         Section("学习设置") {
-            Stepper(value: Binding(
-                get: { store.settings.dailyNew },
-                set: { store.settings.dailyNew = $0; store.saveSettings() }
-            ), in: 5...100, step: 5) {
-                HStack {
-                    Text("每日新词")
-                    Spacer()
-                    Text("\(store.settings.dailyNew)")
+            HStack {
+                Text("每日新词")
+                Spacer()
+                Button {
+                    stepDaily(-1)
+                } label: {
+                    Image(systemName: "minus.circle.fill")
+                        .font(.system(size: 20))
                         .foregroundStyle(.secondary)
-                        .monospacedDigit()
                 }
+                .buttonStyle(.plain)
+
+                TextField("15", value: Binding(
+                    get: { store.settings.dailyNew },
+                    set: { v in
+                        store.settings.dailyNew = min(200, max(1, v))
+                        store.saveSettings()
+                    }
+                ), format: .number)
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.center)
+                .monospacedDigit()
+                .frame(width: 54)
+
+                Button {
+                    stepDaily(1)
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.accentColor)
+                }
+                .buttonStyle(.plain)
             }
 
             Picker("起始等级", selection: Binding(
@@ -152,12 +174,33 @@ struct MeView: View {
 
     private var dataSection: some View {
         Section("数据") {
+            HStack {
+                Label("生词本", systemImage: "star.fill")
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text("\(store.favCount) 词")
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            HStack {
+                Label("今日计划", systemImage: "pin.fill")
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text("\(store.pickCount) 词")
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
             Button(role: .destructive) {
                 confirmReset = true
             } label: {
                 Text("清空学习记录")
             }
         }
+    }
+
+    private func stepDaily(_ d: Int) {
+        store.settings.dailyNew = min(200, max(1, store.settings.dailyNew + d))
+        store.saveSettings()
     }
 
     // MARK: 关于

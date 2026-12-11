@@ -1,0 +1,15 @@
+# 构建产物
+build/
+DerivedData/
+*.ipa
+ipa/
+
+# 临时文件
+*.xcuserstate
+xcuserdata/
+.DS_Store
+__pycache__/
+*.pyc
+
+# 系统
+Thumbs.db

@@ -561,7 +561,15 @@ enum WritingGrader {
         }
 
         let usageScore = Int((cov * 30).rounded())
-        let total = usageScore + lengthScore + grammarScore + structureScore
+        var total = usageScore + lengthScore + grammarScore + structureScore
+
+        // 跑题就别给高分了，分数和结论要一致
+        switch off {
+        case .offTopic: total = min(total, 55)
+        case .slightlyOff: total = min(total, 78)
+        case .tooShort: total = min(total, 70)
+        case .onTopic: break
+        }
 
         return WritingReport(
             score: min(100, max(0, total)),
@@ -597,14 +605,20 @@ enum WritingGrader {
         for p in patterns {
             if hasToken(lowerText, p) { return true }
         }
-        // 词尾去 e / 去 y 的变化
+        // 词尾去 e / 去 y / 双写辅音的变化
         if w.hasSuffix("e") {
             let stem = String(w.dropLast())
             if hasToken(lowerText, stem + "ing") || hasToken(lowerText, stem + "ed") { return true }
         }
         if w.hasSuffix("y") {
             let stem = String(w.dropLast())
-            if hasToken(lowerText, stem + "ies") || hasToken(lowerText, stem + "ied") { return true }
+            for p in ["ies", "ied", "ier", "iest"] where hasToken(lowerText, stem + p) {
+                return true
+            }
+        }
+        if w.count <= 6, let last = w.last, !"aeiou".contains(last) {
+            let dbl = w + String(last)
+            if hasToken(lowerText, dbl + "ed") || hasToken(lowerText, dbl + "ing") { return true }
         }
         return false
     }

@@ -98,3 +98,33 @@ project.yml          XcodeGen 工程描述（关键：无签名配置）
 - 本项目未包含原项目的插画和音频资源，发音改用系统 TTS
 
 如果你要公开发布或商用，请遵守 CC BY 4.0 的署名要求。
+
+---
+
+## 版本号规则（每次发版必须同步）
+
+三段式 `x.y.z`，按改动量决定动哪一位：
+
+| 改动性质 | 动哪一位 | 示例 |
+|---|---|---|
+| 小改动（修 bug、调数值、补文案） | 第三位 +1 | 1.1.0 → 1.1.1 |
+| 中等改动（加功能、改交互） | 第二位 +1，第三位归零 | 1.1.3 → 1.2.0 |
+| 大改动（重做架构、换形态） | 第一位 +1，后两位归零 | 1.4.2 → 2.0.0 |
+
+**不要手改，一律用脚本**，它会同时改三处，避免只改一处导致界面显示的还是旧号：
+
+```bash
+python scripts/bump_version.py patch   # 小改动
+python scripts/bump_version.py minor   # 中等改动
+python scripts/bump_version.py major   # 大改动
+python scripts/bump_version.py show    # 看当前版本
+python scripts/bump_version.py set 2.3.1
+```
+
+脚本同步的三处：
+
+1. `Resources/Info.plist` 的 `CFBundleShortVersionString`
+2. `Resources/Info.plist` 的 `CFBundleVersion`（每次发版 +1）
+3. `Sources/Version.swift` 的兜底常量
+
+App 内「我的 → 关于 → 版本」通过 `AppVersion.display` 读 Bundle，显示形如 `1.1.0 (2)`，不再写死。

@@ -39,6 +39,7 @@ final class Library: ObservableObject {
                     self.words = list
                     self.index = idx
                     self.byLevel = lv
+                    self.topicCache = nil
                     self.loading = false
                 }
             } catch {
@@ -82,6 +83,33 @@ final class Library: ObservableObject {
     func counts() -> [String: Int] {
         byLevel.mapValues { $0.count }
     }
+
+    func topicWords(_ tp: String) -> [Word] {
+        guard !tp.isEmpty else { return [] }
+        return words.filter { $0.tp == tp }
+    }
+
+    private var topicCache: [(String, Int)]?
+
+    /// 话题列表（话题, 词数），按词数从多到少，只算一次
+    func topicList() -> [(String, Int)] {
+        if let c = topicCache { return c }
+        var m: [String: Int] = [:]
+        for w in words where !w.tp.isEmpty {
+            m[w.tp, default: 0] += 1
+        }
+        let sorted = m.sorted { a, b in
+            if a.value != b.value { return a.value > b.value }
+            return a.key < b.key
+        }
+        var list: [(String, Int)] = []
+        list.reserveCapacity(sorted.count)
+        for kv in sorted {
+            list.append((kv.key, kv.value))
+        }
+        topicCache = list
+        return list
+    }
 }
 
 // MARK: - 设置
@@ -96,12 +124,14 @@ struct AppSettings: Codable {
     var remindOn: Bool = false
     var remindHour: Int = 20
     var remindMinute: Int = 0
+    /// e2c 英→中（默认，先看英文回想中文）/ c2e 中→英（看中文回想英文）
+    var cardDirection: String = "e2c"
 
     init() {}
 
     private enum K: String, CodingKey {
         case dailyNew, accent, startLevel, reviewLimit, autoSpeak, showEN
-        case remindOn, remindHour, remindMinute
+        case remindOn, remindHour, remindMinute, cardDirection
     }
 
     /// 手写解码：老版本 settings.json 没有新字段也能读，不会把已有设置清掉
@@ -116,7 +146,35 @@ struct AppSettings: Codable {
         remindOn = (try? c.decode(Bool.self, forKey: .remindOn)) ?? false
         remindHour = (try? c.decode(Int.self, forKey: .remindHour)) ?? 20
         remindMinute = (try? c.decode(Int.self, forKey: .remindMinute)) ?? 0
+        cardDirection = (try? c.decode(String.self, forKey: .cardDirection)) ?? "e2c"
     }
+}
+
+// MARK: - 答题统计
+
+struct AnswerStats: Codable {
+    var total: Int = 0
+    var correct: Int = 0
+    /// 按评价档位累计：key 是 "0"/"3"/"4"/"5"
+    var byGrade: [String: Int] = [:]
+
+    init() {}
+
+    private enum K: String, CodingKey { case total, correct, byGrade }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        total = (try? c.decode(Int.self, forKey: .total)) ?? 0
+        correct = (try? c.decode(Int.self, forKey: .correct)) ?? 0
+        byGrade = (try? c.decode([String: Int].self, forKey: .byGrade)) ?? [:]
+    }
+
+    var accuracy: Double {
+        total == 0 ? 0 : Double(correct) / Double(total)
+    }
+
+    /// 忘记次数（grade 0）
+    var forgets: Int { byGrade["0"] ?? 0 }
 }
 
 // MARK: - 备份
@@ -127,14 +185,64 @@ struct Backup: Codable {
     var settings: AppSettings
     var favs: [String]
     var picks: [String]
+    var wrongs: [String: Int]
+    var stats: AnswerStats
     var exportedAt: Date
+
+    init(cards: [String: CardState], history: [String: Int], settings: AppSettings,
+         favs: [String], picks: [String], wrongs: [String: Int],
+         stats: AnswerStats, exportedAt: Date) {
+        self.cards = cards
+        self.history = history
+        self.settings = settings
+        self.favs = favs
+        self.picks = picks
+        self.wrongs = wrongs
+        self.stats = stats
+        self.exportedAt = exportedAt
+    }
+
+    private enum K: String, CodingKey {
+        case cards, history, settings, favs, picks, wrongs, stats, exportedAt
+    }
+
+    /// 兼容老备份文件：缺字段时给默认值，不会整份导入失败
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        cards = (try? c.decode([String: CardState].self, forKey: .cards)) ?? [:]
+        history = (try? c.decode([String: Int].self, forKey: .history)) ?? [:]
+        settings = (try? c.decode(AppSettings.self, forKey: .settings)) ?? AppSettings()
+        favs = (try? c.decode([String].self, forKey: .favs)) ?? []
+        picks = (try? c.decode([String].self, forKey: .picks)) ?? []
+        wrongs = (try? c.decode([String: Int].self, forKey: .wrongs)) ?? [:]
+        stats = (try? c.decode(AnswerStats.self, forKey: .stats)) ?? AnswerStats()
+        exportedAt = (try? c.decode(Date.self, forKey: .exportedAt)) ?? Date()
+    }
 }
 
-// MARK: - 生词本与今日计划
+// MARK: - 生词本、错词本与今日计划
 
 struct PlanData: Codable {
     var favs: [String] = []
     var picks: [String] = []
+    /// 错词本：词 id -> 答错次数
+    var wrongs: [String: Int] = [:]
+
+    init(favs: [String] = [], picks: [String] = [], wrongs: [String: Int] = [:]) {
+        self.favs = favs
+        self.picks = picks
+        self.wrongs = wrongs
+    }
+
+    private enum K: String, CodingKey { case favs, picks, wrongs }
+
+    /// 兼容老 plan.json：没有 wrongs 字段时给空表，收藏和计划不会丢
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        favs = (try? c.decode([String].self, forKey: .favs)) ?? []
+        picks = (try? c.decode([String].self, forKey: .picks)) ?? []
+        wrongs = (try? c.decode([String: Int].self, forKey: .wrongs)) ?? [:]
+    }
 }
 
 // MARK: - 学习记录
@@ -145,12 +253,16 @@ final class Store: ObservableObject {
     @Published private(set) var history: [String: Int] = [:]
     @Published private(set) var favs: Set<String> = []
     @Published private(set) var picks: [String] = []
+    /// 错词本：答错自动收录，答对两次自动移出
+    @Published private(set) var wrongs: [String: Int] = [:]
+    @Published private(set) var stats = AnswerStats()
 
     private let dir: URL
     private var cardsURL: URL { dir.appendingPathComponent("cards.json") }
     private var settingsURL: URL { dir.appendingPathComponent("settings.json") }
     private var historyURL: URL { dir.appendingPathComponent("history.json") }
     private var planURL: URL { dir.appendingPathComponent("plan.json") }
+    private var statsURL: URL { dir.appendingPathComponent("stats.json") }
 
     init() {
         let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -179,6 +291,11 @@ final class Store: ObservableObject {
            let p = try? JSONDecoder().decode(PlanData.self, from: d) {
             favs = Set(p.favs)
             picks = p.picks
+            wrongs = p.wrongs
+        }
+        if let d = try? Data(contentsOf: statsURL),
+           let s = try? JSONDecoder().decode(AnswerStats.self, from: d) {
+            stats = s
         }
     }
 
@@ -203,9 +320,15 @@ final class Store: ObservableObject {
     }
 
     private func savePlan() {
-        let p = PlanData(favs: Array(favs), picks: picks)
+        let p = PlanData(favs: Array(favs), picks: picks, wrongs: wrongs)
         if let d = try? JSONEncoder().encode(p) {
             try? d.write(to: planURL, options: .atomic)
+        }
+    }
+
+    private func saveStats() {
+        if let d = try? JSONEncoder().encode(stats) {
+            try? d.write(to: statsURL, options: .atomic)
         }
     }
 
@@ -213,7 +336,8 @@ final class Store: ObservableObject {
 
     func exportBackup() -> URL? {
         let b = Backup(cards: cards, history: history, settings: settings,
-                       favs: Array(favs), picks: picks, exportedAt: Date())
+                       favs: Array(favs), picks: picks, wrongs: wrongs,
+                       stats: stats, exportedAt: Date())
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .secondsSince1970
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -242,10 +366,13 @@ final class Store: ObservableObject {
         settings = b.settings
         favs = Set(b.favs)
         picks = b.picks
+        wrongs = b.wrongs
+        stats = b.stats
         saveCards()
         saveHistory()
         saveSettings()
         savePlan()
+        saveStats()
         return true
     }
 
@@ -273,6 +400,42 @@ final class Store: ObservableObject {
         savePlan()
     }
 
+    /// 批量加入今日计划（按话题学习、错词专项都用它）
+    @discardableResult
+    func addPicks(_ ids: [String]) -> Int {
+        var added = 0
+        for id in ids where !picks.contains(id) {
+            picks.append(id)
+            added += 1
+        }
+        if added > 0 { savePlan() }
+        return added
+    }
+
+    // MARK: 错词本
+
+    func isWrong(_ id: String) -> Bool { wrongs[id] != nil }
+
+    var wrongCount: Int { wrongs.count }
+
+    /// 错词本里的词，答错次数多的排前面
+    func wrongIDs() -> [String] {
+        wrongs.sorted { a, b in
+            if a.value != b.value { return a.value > b.value }
+            return a.key < b.key
+        }.map { $0.key }
+    }
+
+    func clearWrong(_ id: String) {
+        wrongs.removeValue(forKey: id)
+        savePlan()
+    }
+
+    func clearAllWrongs() {
+        wrongs = [:]
+        savePlan()
+    }
+
     /// 组装今日队列：手动计划 → 生词本 → 到期复习 → 自动新词
     func buildQueue(from lib: Library, reviewLimit: Int) -> [String] {
         let now = Date()
@@ -296,6 +459,13 @@ final class Store: ObservableObject {
             (cards[a]?.due ?? Date.distantPast) < (cards[b]?.due ?? Date.distantPast)
         }
         push(favDue)
+
+        // 2.5 错词本里到期或没学过的，优先于普通到期
+        let wrongDue = wrongIDs().filter { id in
+            guard let c = cards[id] else { return true }
+            return c.seen == 0 || c.due <= now
+        }
+        push(wrongDue)
 
         // 3. 普通到期复习
         push(dueIDs())
@@ -358,11 +528,32 @@ final class Store: ObservableObject {
         s = SM2.next(s, grade: grade)
         cards[id] = s
         saveCards()
+
+        var planChanged = false
         // 学过的词从今日计划里摘掉
         if let i = picks.firstIndex(of: id) {
             picks.remove(at: i)
-            savePlan()
+            planChanged = true
         }
+        // 错词本：答错累加，答对一次抵一次，抵完自动移出
+        if grade < 3 {
+            wrongs[id, default: 0] += 1
+            planChanged = true
+        } else if let n = wrongs[id] {
+            if n <= 1 {
+                wrongs.removeValue(forKey: id)
+            } else {
+                wrongs[id] = n - 1
+            }
+            planChanged = true
+        }
+        if planChanged { savePlan() }
+
+        stats.total += 1
+        if grade >= 3 { stats.correct += 1 }
+        stats.byGrade[String(grade), default: 0] += 1
+        saveStats()
+
         bumpToday()
     }
 
@@ -410,10 +601,75 @@ final class Store: ObservableObject {
         return out
     }
 
+    // MARK: 统计
+
+    /// 未来 N 天每天到期的数量，第 0 格是“今天（含已逾期）”
+    func dueForecast(_ days: Int) -> [(String, Int)] {
+        let cal = Calendar.current
+        let now = Date()
+        let n = max(days, 1)
+        var buckets = [Int](repeating: 0, count: n)
+        for c in cards.values where c.seen > 0 {
+            let d = cal.dateComponents([.day], from: now, to: c.due).day ?? 0
+            if d <= 0 {
+                buckets[0] += 1
+            } else if d < n {
+                buckets[d] += 1
+            }
+        }
+        var out: [(String, Int)] = []
+        out.reserveCapacity(n)
+        for i in 0..<n {
+            let label: String
+            if i == 0 {
+                label = "今天"
+            } else if i == 1 {
+                label = "明天"
+            } else {
+                label = "+\(i)天"
+            }
+            out.append((label, buckets[i]))
+        }
+        return out
+    }
+
+    /// 每个等级的（等级, 已学, 总数）
+    func levelProgress(_ lib: Library) -> [(Level, Int, Int)] {
+        var out: [(Level, Int, Int)] = []
+        for lv in Level.allCases {
+            let ws = lib.levelWords(lv)
+            var learned = 0
+            for w in ws where cards[w.id] != nil {
+                learned += 1
+            }
+            out.append((lv, learned, ws.count))
+        }
+        return out
+    }
+
+    /// 最近 30 天里有学习记录的日子里，平均每天学多少
+    var avgPerDay: Double {
+        let h = recent(30)
+        var active = 0
+        var total = 0
+        for item in h {
+            if item.1 > 0 {
+                active += 1
+                total += item.1
+            }
+        }
+        guard active > 0 else { return 0 }
+        return Double(total) / Double(active)
+    }
+
     func resetAll() {
         cards = [:]
         history = [:]
+        wrongs = [:]
+        stats = AnswerStats()
         saveCards()
         saveHistory()
+        savePlan()
+        saveStats()
     }
 }

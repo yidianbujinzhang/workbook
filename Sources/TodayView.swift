@@ -13,6 +13,7 @@ struct TodayView: View {
     @State private var doneCount = 0
     @State private var pendingStart = false
     @State private var showQuiz = false
+    @State private var showWrongQuiz = false
     @State private var dragW: CGFloat = 0
 
     private var current: Word? {
@@ -63,6 +64,12 @@ struct TodayView: View {
                 .environmentObject(store)
                 .environmentObject(speech)
         }
+        .sheet(isPresented: $showWrongQuiz) {
+            QuizView(pool: wrongPool)
+                .environmentObject(lib)
+                .environmentObject(store)
+                .environmentObject(speech)
+        }
         .onChange(of: lib.loading) { _, isLoading in
             if !isLoading && pendingStart {
                 pendingStart = false
@@ -89,6 +96,15 @@ struct TodayView: View {
                     out.append(w)
                 }
             }
+        }
+        return out
+    }
+
+    /// 错词专项题库：错词本里的词，答错多的排前面
+    private var wrongPool: [Word] {
+        var out: [Word] = []
+        for id in store.wrongIDs() {
+            if let w = lib.word(id) { out.append(w) }
         }
         return out
     }
@@ -157,19 +173,35 @@ struct TodayView: View {
                 StatBox(value: "\(store.streak)", title: "连续天", tint: .pink)
             }
             .padding(.horizontal, 24)
-            if store.pickCount > 0 || store.favCount > 0 {
-                HStack(spacing: 16) {
+            if store.pickCount > 0 || store.favCount > 0 || store.wrongCount > 0 {
+                HStack(spacing: 12) {
                     if store.pickCount > 0 {
-                        Label("手动计划 \(store.pickCount)", systemImage: "pin.fill")
+                        Label("计划 \(store.pickCount)", systemImage: "pin.fill")
                     }
                     if store.favCount > 0 {
-                        Label("生词本 \(store.favCount)", systemImage: "star.fill")
+                        Label("生词 \(store.favCount)", systemImage: "star.fill")
+                    }
+                    if store.wrongCount > 0 {
+                        Label("错词 \(store.wrongCount)", systemImage: "xmark.circle.fill")
                     }
                 }
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.horizontal, 16)
             }
             Spacer()
+            if store.wrongCount > 0 {
+                Button {
+                    showWrongQuiz = true
+                } label: {
+                    Text("只练错词（\(store.wrongCount)）")
+                }
+                .buttonStyle(BigButtonStyle(color: .red))
+                .padding(.horizontal, 24)
+                .padding(.bottom, 10)
+            }
             Button {
                 build(force: true)
             } label: {
@@ -230,7 +262,8 @@ struct TodayView: View {
     }
 
     private func cardHeader(_ w: Word) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let c2e = store.settings.cardDirection == "c2e"
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 LevelBadge(level: w.level)
                 Chip(text: Topic.name(w.tp))
@@ -251,40 +284,65 @@ struct TodayView: View {
                 }
             }
 
-            Text(w.w)
-                .font(.system(size: 40, weight: .bold, design: .rounded))
-                .textSelection(.enabled)
-                .minimumScaleFactor(0.6)
-                .lineLimit(2)
+            if c2e && !revealed {
+                c2ePrompt(w)
+            } else {
+                Text(w.w)
+                    .font(.system(size: 40, weight: .bold, design: .rounded))
+                    .textSelection(.enabled)
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(2)
 
-            HStack(spacing: 10) {
-                Button {
-                    speech.say(w.w, accent: store.settings.accent)
-                    Haptics.tap()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "speaker.wave.2.fill")
-                        Text(store.settings.accent == "uk" ? "英 /\(w.uk)/" : "美 /\(w.us)/")
-                            .font(.system(size: 13))
-                    }
-                    .foregroundStyle(.tint)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(Color.accentColor.opacity(0.12), in: Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    speech.say(w.w, accent: store.settings.accent, slow: true)
-                } label: {
-                    Image(systemName: "tortoise.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                        .padding(7)
-                        .background(Color(.tertiarySystemFill), in: Circle())
-                }
-                .buttonStyle(.plain)
+                speakRow(w)
             }
+        }
+    }
+
+    /// 中→英模式：只给中文释义，先让自己回想英文
+    private func c2ePrompt(_ w: Word) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let s = w.primary {
+                Text(s.z)
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 6) {
+                Image(systemName: "questionmark.circle")
+                Text("回想英文怎么说，再点下面的按钮")
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func speakRow(_ w: Word) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                speech.say(w.w, accent: store.settings.accent)
+                Haptics.tap()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "speaker.wave.2.fill")
+                    Text(store.settings.accent == "uk" ? "英 /\(w.uk)/" : "美 /\(w.us)/")
+                        .font(.system(size: 13))
+                }
+                .foregroundStyle(.tint)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(Color.accentColor.opacity(0.12), in: Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                speech.say(w.w, accent: store.settings.accent, slow: true)
+            } label: {
+                Image(systemName: "tortoise.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .padding(7)
+                    .background(Color(.tertiarySystemFill), in: Circle())
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -432,7 +490,7 @@ struct TodayView: View {
                     }
                     Haptics.tap()
                 } label: {
-                    Text("显示释义")
+                    Text(store.settings.cardDirection == "c2e" ? "显示英文" : "显示释义")
                 }
                 .buttonStyle(BigButtonStyle())
             } else {

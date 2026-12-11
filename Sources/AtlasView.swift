@@ -7,12 +7,33 @@ struct AtlasView: View {
     @State private var q = ""
     @State private var level: Level?
     @State private var onlyFav = false
+    @State private var onlyWrong = false
+    @State private var topic: String?
+    @State private var planMsg: String?
     @State private var showCount = 250
+
+    private var topics: [(String, Int)] { lib.topicList() }
 
     private var source: [Word] {
         if onlyFav {
             return store.favs.compactMap { lib.word($0) }
                 .sorted { $0.w.localizedStandardCompare($1.w) == .orderedAscending }
+        }
+        if onlyWrong {
+            return store.wrongIDs().compactMap { lib.word($0) }
+        }
+        if let tp = topic {
+            var pool = lib.topicWords(tp)
+            if let lv = level {
+                pool = pool.filter { $0.lv == lv.rawValue }
+            }
+            if !q.isEmpty {
+                let key = q.lowercased()
+                pool = pool.filter { w in
+                    w.w.lowercased().contains(key) || w.zh.contains { $0.z.contains(key) }
+                }
+            }
+            return pool
         }
         return lib.search(q, level: level)
     }
@@ -39,6 +60,8 @@ struct AtlasView: View {
             .onChange(of: q) { _, _ in showCount = 250 }
             .onChange(of: level) { _, _ in showCount = 250 }
             .onChange(of: onlyFav) { _, _ in showCount = 250 }
+            .onChange(of: onlyWrong) { _, _ in showCount = 250 }
+            .onChange(of: topic) { _, _ in showCount = 250; planMsg = nil }
         }
     }
 
@@ -80,6 +103,7 @@ struct AtlasView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     favChip
+                    wrongChip
                     levelChip(nil, "全部")
                     ForEach(Level.allCases) { lv in
                         levelChip(lv, lv.label)
@@ -88,25 +112,18 @@ struct AtlasView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 2)
             }
+            topicRow
+            if topic != nil {
+                planButton
+            }
             HStack {
-                Text(onlyFav ? "生词本 \(source.count) 词"
-                             : (q.isEmpty ? "共 \(source.count) 词" : "找到 \(source.count) 个"))
+                Text(modeText)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                 Spacer()
-                if onlyFav {
-                    Text("只显示收藏")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.orange)
-                } else if let lv = level {
-                    Text("\(lv.label) · \(lv.cn)")
-                        .font(.system(size: 12))
-                        .foregroundStyle(LevelColor.of(lv))
-                } else {
-                    Text("全部等级")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
+                Text(rightText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 6)
@@ -115,9 +132,106 @@ struct AtlasView: View {
         .background(.bar)
     }
 
+    private var modeText: String {
+        if onlyFav { return "生词本 \(source.count) 词" }
+        if onlyWrong { return "错词本 \(source.count) 词" }
+        if let tp = topic { return "\(Topic.name(tp)) · \(source.count) 词" }
+        if !q.isEmpty { return "找到 \(source.count) 个" }
+        return "共 \(source.count) 词"
+    }
+
+    private var rightText: String {
+        if onlyFav { return "只显示收藏" }
+        if onlyWrong { return "按答错次数排" }
+        if let lv = level { return "\(lv.label) · \(lv.cn)" }
+        return "全部等级"
+    }
+
+    private var topicRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                topicChip(nil, "全部话题")
+                ForEach(topics.indices, id: \.self) { i in
+                    topicChip(topics[i].0, "\(Topic.name(topics[i].0)) \(topics[i].1)")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 2)
+        }
+    }
+
+    private var planButton: some View {
+        Button {
+            guard let tp = topic else { return }
+            var ids: [String] = []
+            for w in lib.topicWords(tp) where store.state(w.id).seen == 0 {
+                ids.append(w.id)
+                if ids.count >= 20 { break }
+            }
+            let n = store.addPicks(ids)
+            if n > 0 {
+                planMsg = "已加入 \(n) 个词，回今日页开始学习"
+                Haptics.success()
+            } else {
+                planMsg = "这个话题的词都学过了"
+                Haptics.tap()
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "pin.fill")
+                Text(planMsg ?? "把这个话题的词加入今日计划（最多 20 个）")
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.orange)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func topicChip(_ tp: String?, _ title: String) -> some View {
+        let on = (topic == tp)
+        return Button {
+            withAnimation(.easeOut(duration: 0.15)) {
+                topic = tp
+                onlyFav = false
+                onlyWrong = false
+            }
+            Haptics.tap()
+        } label: {
+            Text(title)
+                .font(.system(size: 12, weight: on ? .bold : .regular))
+                .foregroundStyle(on ? Color.white : Color.secondary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background(on ? Color.purple : Color(.tertiarySystemFill), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var wrongChip: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.15)) {
+                onlyWrong.toggle()
+                onlyFav = false
+            }
+            Haptics.tap()
+        } label: {
+            Text(store.wrongCount > 0 ? "✗ 错词本 \(store.wrongCount)" : "✗ 错词本")
+                .font(.system(size: 13, weight: onlyWrong ? .bold : .medium))
+                .foregroundStyle(onlyWrong ? Color.white : Color.primary)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 6)
+                .background(onlyWrong ? Color.red : Color(.tertiarySystemFill),
+                            in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     private var favChip: some View {
         Button {
-            withAnimation(.easeOut(duration: 0.15)) { onlyFav.toggle() }
+            withAnimation(.easeOut(duration: 0.15)) {
+                onlyFav.toggle()
+                onlyWrong = false
+            }
             Haptics.tap()
         } label: {
             Text(store.favCount > 0 ? "★ 生词本 \(store.favCount)" : "★ 生词本")
@@ -132,11 +246,12 @@ struct AtlasView: View {
     }
 
     private func levelChip(_ lv: Level?, _ title: String) -> some View {
-        let on = !onlyFav && level == lv
+        let on = !onlyFav && !onlyWrong && level == lv
         let color = lv.map { LevelColor.of($0) } ?? .accentColor
         return Button {
             withAnimation(.easeOut(duration: 0.15)) {
                 onlyFav = false
+                onlyWrong = false
                 level = lv
             }
             Haptics.tap()
@@ -182,6 +297,11 @@ struct AtlasView: View {
                 Image(systemName: "pin.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(.orange)
+            }
+            if let n = store.wrongs[w.id] {
+                Text("✗\(n)")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.red)
             }
             LevelBadge(level: w.level)
             Image(systemName: "chevron.right")
@@ -435,6 +555,11 @@ struct WordDetailView: View {
                 Label("已在生词本", systemImage: "star.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(.yellow)
+            }
+            if let n = store.wrongs[word.id] {
+                Label("错词本中（答错 \(n) 次），答对会逐次抵扣", systemImage: "xmark.circle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.red)
             }
             if s.seen == 0 {
                 Text("还没学过").font(.system(size: 14)).foregroundStyle(.secondary)

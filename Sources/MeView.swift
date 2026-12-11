@@ -6,6 +6,7 @@ struct MeView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var lib: Library
     @State private var confirmReset = false
+    @State private var confirmClearWrongs = false
     @State private var showShare = false
     @State private var shareURL: URL?
     @State private var showImporter = false
@@ -16,6 +17,7 @@ struct MeView: View {
             List {
                 overview
                 heatmap
+                statsLink
                 settingsSection
                 remindSection
                 dataSection
@@ -35,7 +37,41 @@ struct MeView: View {
             } message: {
                 Text("进度、复习计划、连续天数会全部删掉，不能恢复。")
             }
+            .confirmationDialog("确定清空错词本？",
+                                isPresented: $confirmClearWrongs,
+                                titleVisibility: .visible) {
+                Button("清空错词本", role: .destructive) {
+                    store.clearAllWrongs()
+                    Haptics.warn()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("只清错词本，学习记录和其他进度都保留。")
+            }
         }
+    }
+
+    // MARK: 统计入口
+
+    private var statsLink: some View {
+        Section {
+            NavigationLink {
+                StatsView()
+            } label: {
+                HStack {
+                    Label("学习统计", systemImage: "chart.bar.xaxis")
+                    Spacer()
+                    Text("正确率 \(accuracyText)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var accuracyText: String {
+        let a = store.stats.accuracy
+        return String(format: "%.0f%%", a * 100)
     }
 
     // MARK: 概览
@@ -175,6 +211,28 @@ struct MeView: View {
             )) {
                 Text("显示英文释义")
             }
+
+            Picker("卡片方向", selection: Binding(
+                get: { store.settings.cardDirection },
+                set: { store.settings.cardDirection = $0; store.saveSettings() }
+            )) {
+                Text("英→中").tag("e2c")
+                Text("中→英").tag("c2e")
+            }
+            .pickerStyle(.segmented)
+
+            Stepper(value: Binding(
+                get: { store.settings.reviewLimit },
+                set: { store.settings.reviewLimit = $0; store.saveSettings() }
+            ), in: 20...400, step: 20) {
+                HStack {
+                    Text("每日复习上限")
+                    Spacer()
+                    Text("\(store.settings.reviewLimit)")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
         }
     }
 
@@ -197,6 +255,19 @@ struct MeView: View {
                 Text("\(store.pickCount) 词")
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+            }
+            HStack {
+                Label("错词本", systemImage: "xmark.circle.fill")
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text("\(store.wrongCount) 词")
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            Button(role: .destructive) {
+                confirmClearWrongs = true
+            } label: {
+                Text("清空错词本")
             }
             Button(role: .destructive) {
                 confirmReset = true

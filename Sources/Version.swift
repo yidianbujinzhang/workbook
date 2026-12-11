@@ -21,6 +21,6 @@ enum AppVersion {
     }
 
     // 由脚本改写，保持与 Resources/Info.plist 同步
-    static let fallbackShort = "1.1.1"
-    static let fallbackBuild = "3"
+    static let fallbackShort = "1.2.0"
+    static let fallbackBuild = "4"
 }

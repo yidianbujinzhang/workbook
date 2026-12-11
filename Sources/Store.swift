@@ -40,6 +40,7 @@ final class Library: ObservableObject {
                     self.index = idx
                     self.byLevel = lv
                     self.topicCache = nil
+                    self.formCache = nil
                     self.loading = false
                 }
             } catch {
@@ -90,6 +91,22 @@ final class Library: ObservableObject {
     }
 
     private var topicCache: [(String, Int)]?
+
+    /// 词库里每个词的常见词形，拼写检查用；第一次用到时构建一次
+    private var formCache: Set<String>?
+
+    func knownForms() -> Set<String> {
+        if let c = formCache { return c }
+        var set = Set<String>(minimumCapacity: words.count * 8)
+        for w in words {
+            let base = w.w.lowercased()
+            guard !base.isEmpty else { continue }
+            set.formUnion(WritingDesk.forms(of: base))
+        }
+        set.formUnion(WritingDesk.commonWords)
+        formCache = set
+        return set
+    }
 
     /// 话题列表（话题, 词数），按词数从多到少，只算一次
     func topicList() -> [(String, Int)] {
@@ -190,11 +207,12 @@ struct Backup: Codable {
     var picks: [String]
     var wrongs: [String: Int]
     var stats: AnswerStats
+    var writings: [String: WritingEntry]
     var exportedAt: Date
 
     init(cards: [String: CardState], history: [String: Int], settings: AppSettings,
          favs: [String], picks: [String], wrongs: [String: Int],
-         stats: AnswerStats, exportedAt: Date) {
+         stats: AnswerStats, writings: [String: WritingEntry] = [:], exportedAt: Date) {
         self.cards = cards
         self.history = history
         self.settings = settings
@@ -202,11 +220,12 @@ struct Backup: Codable {
         self.picks = picks
         self.wrongs = wrongs
         self.stats = stats
+        self.writings = writings
         self.exportedAt = exportedAt
     }
 
     private enum K: String, CodingKey {
-        case cards, history, settings, favs, picks, wrongs, stats, exportedAt
+        case cards, history, settings, favs, picks, wrongs, stats, writings, exportedAt
     }
 
     /// 兼容老备份文件：缺字段时给默认值，不会整份导入失败
@@ -219,6 +238,7 @@ struct Backup: Codable {
         picks = (try? c.decode([String].self, forKey: .picks)) ?? []
         wrongs = (try? c.decode([String: Int].self, forKey: .wrongs)) ?? [:]
         stats = (try? c.decode(AnswerStats.self, forKey: .stats)) ?? AnswerStats()
+        writings = (try? c.decode([String: WritingEntry].self, forKey: .writings)) ?? [:]
         exportedAt = (try? c.decode(Date.self, forKey: .exportedAt)) ?? Date()
     }
 }
@@ -259,6 +279,8 @@ final class Store: ObservableObject {
     /// 错词本：答错自动收录，答对两次自动移出
     @Published private(set) var wrongs: [String: Int] = [:]
     @Published private(set) var stats = AnswerStats()
+    /// 每日写作记录：dayKey -> 当天那一篇
+    @Published private(set) var writings: [String: WritingEntry] = [:]
     /// 当前「日期戳」，用来感知跨天。过了晚 12 点把它换掉，界面上的待复习数才会跟着变
     @Published private(set) var dayStamp = Store.dayKey()
 
@@ -268,6 +290,7 @@ final class Store: ObservableObject {
     private var historyURL: URL { dir.appendingPathComponent("history.json") }
     private var planURL: URL { dir.appendingPathComponent("plan.json") }
     private var statsURL: URL { dir.appendingPathComponent("stats.json") }
+    private var writingURL: URL { dir.appendingPathComponent("writing.json") }
 
     init() {
         let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -301,6 +324,10 @@ final class Store: ObservableObject {
         if let d = try? Data(contentsOf: statsURL),
            let s = try? JSONDecoder().decode(AnswerStats.self, from: d) {
             stats = s
+        }
+        if let d = try? Data(contentsOf: writingURL),
+           let w = try? dec.decode([String: WritingEntry].self, from: d) {
+            writings = w
         }
     }
 
@@ -337,12 +364,66 @@ final class Store: ObservableObject {
         }
     }
 
+    private func saveWritings() {
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .secondsSince1970
+        if let d = try? enc.encode(writings) {
+            try? d.write(to: writingURL, options: .atomic)
+        }
+    }
+
+    // MARK: 每日写作
+
+    func writingEntry(_ day: String) -> WritingEntry? { writings[day] }
+
+    var todayWriting: WritingEntry? { writings[Store.dayKey()] }
+
+    /// 同一天多次提交只留一条，分数记最高的一次
+    func saveWriting(_ entry: WritingEntry) {
+        var e = entry
+        if let old = writings[entry.day] {
+            e.best = max(old.best, entry.best)
+            e.attempts = old.attempts + 1
+        } else {
+            e.attempts = 1
+        }
+        writings[e.day] = e
+        saveWritings()
+    }
+
+    var writingCount: Int { writings.count }
+
+    /// 连续写作天数（今天还没写就从昨天往回数）
+    var writingStreak: Int {
+        let cal = Calendar.current
+        var day = Date()
+        if writings[Store.dayKey(day)] == nil {
+            guard let y = cal.date(byAdding: .day, value: -1, to: day) else { return 0 }
+            day = y
+        }
+        var n = 0
+        while writings[Store.dayKey(day)] != nil && n < 4000 {
+            n += 1
+            guard let p = cal.date(byAdding: .day, value: -1, to: day) else { break }
+            day = p
+        }
+        return n
+    }
+
+    /// 往期作文，新的在前
+    func recentWritings(limit: Int = 30) -> [WritingEntry] {
+        writings.values
+            .sorted { $0.day > $1.day }
+            .prefix(limit)
+            .map { $0 }
+    }
+
     // MARK: 备份 / 恢复
 
     func exportBackup() -> URL? {
         let b = Backup(cards: cards, history: history, settings: settings,
                        favs: Array(favs), picks: picks, wrongs: wrongs,
-                       stats: stats, exportedAt: Date())
+                       stats: stats, writings: writings, exportedAt: Date())
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .secondsSince1970
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -373,11 +454,13 @@ final class Store: ObservableObject {
         picks = b.picks
         wrongs = b.wrongs
         stats = b.stats
+        writings = b.writings
         saveCards()
         saveHistory()
         saveSettings()
         savePlan()
         saveStats()
+        saveWritings()
         return true
     }
 
@@ -536,6 +619,11 @@ final class Store: ObservableObject {
         cards.filter { $0.value.seen > 0 }
             .sorted { $0.value.lastAt > $1.value.lastAt }
             .map { $0.key }
+    }
+
+    /// 已学过的词条，写作出题用
+    func learnedWords(from lib: Library) -> [Word] {
+        learnedIDs().compactMap { lib.word($0) }
     }
 
     /// 未学过的词，按等级从低到高、同级按字母序
@@ -697,9 +785,11 @@ final class Store: ObservableObject {
         history = [:]
         wrongs = [:]
         stats = AnswerStats()
+        writings = [:]
         saveCards()
         saveHistory()
         savePlan()
         saveStats()
+        saveWritings()
     }
 }

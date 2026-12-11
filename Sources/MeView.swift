@@ -35,7 +35,7 @@ struct MeView: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("进度、复习计划、连续天数会全部删掉，不能恢复。")
+                Text("进度、复习计划、连续天数、作文都会删掉，不能恢复。")
             }
             .confirmationDialog("确定清空错词本？",
                                 isPresented: $confirmClearWrongs,

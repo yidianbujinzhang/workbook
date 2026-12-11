@@ -139,9 +139,12 @@ struct RootView: View {
                 FreeView()
                     .tabItem { Label("自由", systemImage: "book.fill") }
                     .tag(2)
+                WritingView()
+                    .tabItem { Label("写作", systemImage: "square.and.pencil") }
+                    .tag(3)
                 MeView()
                     .tabItem { Label("我的", systemImage: "person.crop.circle.fill") }
-                    .tag(3)
+                    .tag(4)
             }
 
             if lib.loading {

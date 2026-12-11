@@ -131,9 +131,12 @@ struct RootView: View {
                 AtlasView()
                     .tabItem { Label("词库", systemImage: "books.vertical.fill") }
                     .tag(1)
+                FreeView()
+                    .tabItem { Label("自由", systemImage: "book.fill") }
+                    .tag(2)
                 MeView()
                     .tabItem { Label("我的", systemImage: "person.crop.circle.fill") }
-                    .tag(2)
+                    .tag(3)
             }
 
             if lib.loading {

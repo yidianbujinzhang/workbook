@@ -126,12 +126,14 @@ struct AppSettings: Codable {
     var remindMinute: Int = 0
     /// e2c 英→中（默认，先看英文回想中文）/ c2e 中→英（看中文回想英文）
     var cardDirection: String = "e2c"
+    /// 自由学习每个等级上次看到第几个词
+    var freePos: [String: Int] = [:]
 
     init() {}
 
     private enum K: String, CodingKey {
         case dailyNew, accent, startLevel, reviewLimit, autoSpeak, showEN
-        case remindOn, remindHour, remindMinute, cardDirection
+        case remindOn, remindHour, remindMinute, cardDirection, freePos
     }
 
     /// 手写解码：老版本 settings.json 没有新字段也能读，不会把已有设置清掉
@@ -147,6 +149,7 @@ struct AppSettings: Codable {
         remindHour = (try? c.decode(Int.self, forKey: .remindHour)) ?? 20
         remindMinute = (try? c.decode(Int.self, forKey: .remindMinute)) ?? 0
         cardDirection = (try? c.decode(String.self, forKey: .cardDirection)) ?? "e2c"
+        freePos = (try? c.decode([String: Int].self, forKey: .freePos)) ?? [:]
     }
 }
 

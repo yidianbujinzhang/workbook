@@ -12,6 +12,8 @@ struct TodayView: View {
     @State private var again: [String] = []
     @State private var doneCount = 0
     @State private var pendingStart = false
+    @State private var showQuiz = false
+    @State private var dragW: CGFloat = 0
 
     private var current: Word? {
         guard idx < queue.count else { return nil }
@@ -38,7 +40,14 @@ struct TodayView: View {
             .navigationTitle("今日")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showQuiz = true
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .disabled(lib.words.isEmpty)
+
                     Button {
                         build(force: true)
                     } label: {
@@ -48,6 +57,12 @@ struct TodayView: View {
                 }
             }
         }
+        .sheet(isPresented: $showQuiz) {
+            QuizView(pool: quizPool)
+                .environmentObject(lib)
+                .environmentObject(store)
+                .environmentObject(speech)
+        }
         .onChange(of: lib.loading) { _, isLoading in
             if !isLoading && pendingStart {
                 pendingStart = false
@@ -56,10 +71,75 @@ struct TodayView: View {
         }
     }
 
+    /// 测验题库：今日队列 → 已学过的词 → 生词本，不足时补随机
+    private var quizPool: [Word] {
+        var ids = queue
+        if ids.isEmpty { ids = store.learnedIDs() }
+        ids.append(contentsOf: Array(store.favs))
+        var seen = Set<String>()
+        var out: [Word] = []
+        for id in ids where !seen.contains(id) {
+            seen.insert(id)
+            if let w = lib.word(id) { out.append(w) }
+        }
+        if out.count < 10 {
+            for w in lib.words.shuffled() where out.count < 20 {
+                if !seen.contains(w.id) {
+                    seen.insert(w.id)
+                    out.append(w)
+                }
+            }
+        }
+        return out
+    }
+
+    /// 左滑忘记、右滑记得。只在已显示释义时生效，避免误触
+    private var swipeGesture: some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onChanged { v in
+                guard revealed else { return }
+                dragW = v.translation.width
+            }
+            .onEnded { v in
+                guard revealed else {
+                    dragW = 0
+                    return
+                }
+                let w = v.translation.width
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                    dragW = 0
+                }
+                if abs(w) > 90 {
+                    grade(w > 0 ? 4 : 0)
+                }
+            }
+    }
+
     // MARK: 开始页
 
     private var startPanel: some View {
         VStack(spacing: 22) {
+            if Signing.daysLeft() <= 3 {
+                HStack(spacing: 9) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Signing.daysLeft() == 0
+                             ? "签名已过期，需要重新安装"
+                             : "还有 \(Signing.daysLeft()) 天证书过期")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("用 Sideloadly 重新签一次，进度不会丢")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(12)
+                .background(Color.orange.opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+            }
             Spacer()
             Image(systemName: "sun.max.fill")
                 .font(.system(size: 54))
@@ -132,6 +212,17 @@ struct TodayView: View {
                             in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+            }
+            .offset(x: dragW)
+            .simultaneousGesture(swipeGesture)
+            .overlay {
+                if revealed && abs(dragW) > 40 {
+                    Text(dragW > 0 ? "记得" : "忘记")
+                        .font(.system(size: 28, weight: .heavy, design: .rounded))
+                        .foregroundStyle(dragW > 0 ? Color.green : Color.red)
+                        .opacity(Double(min(abs(dragW), 110)) / 110.0)
+                        .allowsHitTesting(false)
+                }
             }
 
             bottomBar(w)
@@ -351,6 +442,9 @@ struct TodayView: View {
                     gradeButton(4, color: .blue)
                     gradeButton(5, color: .green)
                 }
+                Text("也可以左滑忘记 · 右滑记得")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
             }
         }
         .padding(.horizontal, 16)

@@ -93,6 +93,41 @@ struct AppSettings: Codable {
     var reviewLimit: Int = 120
     var autoSpeak: Bool = true
     var showEN: Bool = true
+    var remindOn: Bool = false
+    var remindHour: Int = 20
+    var remindMinute: Int = 0
+
+    init() {}
+
+    private enum K: String, CodingKey {
+        case dailyNew, accent, startLevel, reviewLimit, autoSpeak, showEN
+        case remindOn, remindHour, remindMinute
+    }
+
+    /// 手写解码：老版本 settings.json 没有新字段也能读，不会把已有设置清掉
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        dailyNew = (try? c.decode(Int.self, forKey: .dailyNew)) ?? 15
+        accent = (try? c.decode(String.self, forKey: .accent)) ?? "us"
+        startLevel = (try? c.decode(String.self, forKey: .startLevel)) ?? "A2"
+        reviewLimit = (try? c.decode(Int.self, forKey: .reviewLimit)) ?? 120
+        autoSpeak = (try? c.decode(Bool.self, forKey: .autoSpeak)) ?? true
+        showEN = (try? c.decode(Bool.self, forKey: .showEN)) ?? true
+        remindOn = (try? c.decode(Bool.self, forKey: .remindOn)) ?? false
+        remindHour = (try? c.decode(Int.self, forKey: .remindHour)) ?? 20
+        remindMinute = (try? c.decode(Int.self, forKey: .remindMinute)) ?? 0
+    }
+}
+
+// MARK: - 备份
+
+struct Backup: Codable {
+    var cards: [String: CardState]
+    var history: [String: Int]
+    var settings: AppSettings
+    var favs: [String]
+    var picks: [String]
+    var exportedAt: Date
 }
 
 // MARK: - 生词本与今日计划
@@ -172,6 +207,46 @@ final class Store: ObservableObject {
         if let d = try? JSONEncoder().encode(p) {
             try? d.write(to: planURL, options: .atomic)
         }
+    }
+
+    // MARK: 备份 / 恢复
+
+    func exportBackup() -> URL? {
+        let b = Backup(cards: cards, history: history, settings: settings,
+                       favs: Array(favs), picks: picks, exportedAt: Date())
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .secondsSince1970
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let d = try? enc.encode(b) else { return nil }
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd-HHmm"
+        let name = "单词本备份-\(f.string(from: Date())).json"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        do {
+            try d.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    func importBackup(from url: URL) -> Bool {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let d = try? Data(contentsOf: url) else { return false }
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .secondsSince1970
+        guard let b = try? dec.decode(Backup.self, from: d) else { return false }
+        cards = b.cards
+        history = b.history
+        settings = b.settings
+        favs = Set(b.favs)
+        picks = b.picks
+        saveCards()
+        saveHistory()
+        saveSettings()
+        savePlan()
+        return true
     }
 
     // MARK: 生词本 / 今日计划
@@ -255,6 +330,12 @@ final class Store: ObservableObject {
         let now = Date()
         return cards.filter { $0.value.seen > 0 && $0.value.due <= now }
             .sorted { $0.value.due < $1.value.due }
+            .map { $0.key }
+    }
+
+    func learnedIDs() -> [String] {
+        cards.filter { $0.value.seen > 0 }
+            .sorted { $0.value.lastAt > $1.value.lastAt }
             .map { $0.key }
     }
 

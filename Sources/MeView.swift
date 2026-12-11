@@ -1,10 +1,15 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct MeView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var lib: Library
     @State private var confirmReset = false
+    @State private var showShare = false
+    @State private var shareURL: URL?
+    @State private var showImporter = false
+    @State private var backupMsg: String?
 
     var body: some View {
         NavigationStack {
@@ -12,7 +17,10 @@ struct MeView: View {
                 overview
                 heatmap
                 settingsSection
+                remindSection
                 dataSection
+                backupSection
+                signSection
                 aboutSection
             }
             .navigationTitle("我的")
@@ -203,6 +211,146 @@ struct MeView: View {
         store.saveSettings()
     }
 
+    // MARK: 提醒
+
+    private var remindSection: some View {
+        Section("每日提醒") {
+            Toggle(isOn: Binding(
+                get: { store.settings.remindOn },
+                set: { on in
+                    store.settings.remindOn = on
+                    store.saveSettings()
+                    if on {
+                        Notifier.request { granted in
+                            if granted {
+                                Notifier.schedule(hour: store.settings.remindHour,
+                                                  minute: store.settings.remindMinute,
+                                                  due: store.dueCount)
+                            } else {
+                                store.settings.remindOn = false
+                                store.saveSettings()
+                                backupMsg = "系统没有允许通知，去设置里打开"
+                            }
+                        }
+                    } else {
+                        Notifier.cancel()
+                    }
+                }
+            )) {
+                Text("每天提醒我复习")
+            }
+
+            if store.settings.remindOn {
+                DatePicker("提醒时间", selection: Binding(
+                    get: {
+                        Calendar.current.date(
+                            bySettingHour: store.settings.remindHour,
+                            minute: store.settings.remindMinute,
+                            second: 0, of: Date()) ?? Date()
+                    },
+                    set: { d in
+                        let c = Calendar.current.dateComponents([.hour, .minute], from: d)
+                        store.settings.remindHour = c.hour ?? 20
+                        store.settings.remindMinute = c.minute ?? 0
+                        store.saveSettings()
+                        Notifier.schedule(hour: store.settings.remindHour,
+                                          minute: store.settings.remindMinute,
+                                          due: store.dueCount)
+                    }
+                ), displayedComponents: .hourAndMinute)
+            }
+        }
+    }
+
+    // MARK: 备份
+
+    private var backupSection: some View {
+        Section("备份") {
+            Button {
+                if let u = store.exportBackup() {
+                    shareURL = u
+                    showShare = true
+                    backupMsg = nil
+                } else {
+                    backupMsg = "导出失败，稍后再试"
+                }
+            } label: {
+                Label("导出进度", systemImage: "square.and.arrow.up")
+            }
+
+            Button {
+                showImporter = true
+            } label: {
+                Label("导入进度", systemImage: "square.and.arrow.down")
+            }
+
+            if let m = backupMsg {
+                Text(m)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .sheet(isPresented: $showShare) {
+            if let u = shareURL {
+                ShareSheet(items: [u])
+            }
+        }
+        .fileImporter(isPresented: $showImporter,
+                      allowedContentTypes: [.json],
+                      allowsMultipleSelection: false) { result in
+            switch result {
+            case .success(let urls):
+                if let u = urls.first, store.importBackup(from: u) {
+                    backupMsg = "导入成功，共 \(store.learnedCount) 个词的学习记录"
+                    Haptics.success()
+                } else {
+                    backupMsg = "导入失败：文件格式不对"
+                    Haptics.warn()
+                }
+            case .failure(let e):
+                backupMsg = "导入失败：\(e.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: 签名有效期
+
+    private var signSection: some View {
+        Section("签名有效期") {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(Signing.daysLeft())")
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .foregroundStyle(signColor)
+                    Text("天")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(Signing.expiry().estimated ? "估算" : "证书实际到期")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+                ProgressView(value: Signing.usedRatio())
+                    .tint(signColor)
+                Text("到期时间：\(Signing.expiryText())")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                Text("过期后 App 打不开，用 Sideloadly 重新签一次即可，进度不会丢。别先删 App。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    private var signColor: Color {
+        let d = Signing.daysLeft()
+        if d <= 1 { return .red }
+        if d <= 3 { return .orange }
+        return .green
+    }
+
     // MARK: 关于
 
     private var aboutSection: some View {
@@ -233,4 +381,16 @@ struct MeView: View {
             }
         }
     }
+}
+
+// MARK: - 系统分享面板
+
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

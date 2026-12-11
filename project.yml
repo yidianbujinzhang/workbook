@@ -22,7 +22,6 @@ targets:
       - path: Resources/Assets.xcassets
       - path: Resources/words.json
         buildPhase: resources
-
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zhy.wordbook

@@ -76,6 +76,18 @@ struct TodayView: View {
                 build()
             }
         }
+        // 跨过晚 12 点：新一天的到期词自动接上，不用退出重进
+        .onChange(of: store.dayStamp) { _, _ in
+            guard started, !lib.loading else { return }
+            if idx >= queue.count {
+                build(force: true)          // 今天的已经学完，直接换成新一天的
+            } else {
+                let have = Set(queue)
+                let more = store.buildQueue(from: lib, reviewLimit: store.settings.reviewLimit)
+                    .filter { !have.contains($0) }
+                if !more.isEmpty { queue.append(contentsOf: more) }
+            }
+        }
     }
 
     /// 测验题库：今日队列 → 已学过的词 → 生词本，不足时补随机

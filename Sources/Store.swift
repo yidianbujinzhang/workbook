@@ -259,6 +259,8 @@ final class Store: ObservableObject {
     /// 错词本：答错自动收录，答对两次自动移出
     @Published private(set) var wrongs: [String: Int] = [:]
     @Published private(set) var stats = AnswerStats()
+    /// 当前「日期戳」，用来感知跨天。过了晚 12 点把它换掉，界面上的待复习数才会跟着变
+    @Published private(set) var dayStamp = Store.dayKey()
 
     private let dir: URL
     private var cardsURL: URL { dir.appendingPathComponent("cards.json") }
@@ -441,7 +443,6 @@ final class Store: ObservableObject {
 
     /// 组装今日队列：手动计划 → 生词本 → 到期复习 → 自动新词
     func buildQueue(from lib: Library, reviewLimit: Int) -> [String] {
-        let now = Date()
         var seen = Set<String>()
         var out: [String] = []
         func push(_ ids: [String]) {
@@ -457,7 +458,7 @@ final class Store: ObservableObject {
         // 2. 生词本里到期或没学过的
         let favDue = favs.filter { id in
             guard let c = cards[id] else { return true }
-            return c.seen == 0 || c.due <= now
+            return c.seen == 0 || c.due < Store.dueCutoff
         }.sorted { a, b in
             (cards[a]?.due ?? Date.distantPast) < (cards[b]?.due ?? Date.distantPast)
         }
@@ -466,7 +467,7 @@ final class Store: ObservableObject {
         // 2.5 错词本里到期或没学过的，优先于普通到期
         let wrongDue = wrongIDs().filter { id in
             guard let c = cards[id] else { return true }
-            return c.seen == 0 || c.due <= now
+            return c.seen == 0 || c.due < Store.dueCutoff
         }
         push(wrongDue)
 
@@ -482,6 +483,28 @@ final class Store: ObservableObject {
 
     // MARK: 查询
 
+    /// 复习到期判定基准：以自然日为界（晚 12 点切天）
+    /// 只要 due 落在今天 24:00 之前，今天的任意时刻打开软件都算到期
+    static var dueCutoff: Date {
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: Date())
+        return cal.date(byAdding: .day, value: 1, to: start) ?? Date()
+    }
+
+    /// App 回到前台 / 长时间挂着时调用：跨过晚 12 点就把界面刷新一遍
+    @discardableResult
+    func refreshDayIfNeeded() -> Bool {
+        let k = Store.dayKey()
+        guard k != dayStamp else { return false }
+        dayStamp = k
+        return true
+    }
+
+    /// 这张卡今天（或更早）是否该复习
+    func isDue(_ c: CardState) -> Bool {
+        c.seen > 0 && c.due < Store.dueCutoff
+    }
+
     func state(_ id: String) -> CardState { cards[id] ?? CardState() }
 
     var learnedCount: Int { cards.values.filter { $0.seen > 0 }.count }
@@ -495,14 +518,17 @@ final class Store: ObservableObject {
     var masteredCount: Int { cards.values.filter { $0.reps >= 3 && $0.interval >= 21 }.count }
 
     var dueCount: Int {
-        let now = Date()
-        return cards.values.filter { $0.seen > 0 && $0.due <= now }.count
+        let cutoff = Store.dueCutoff
+        return cards.values.filter { $0.seen > 0 && $0.due < cutoff }.count
     }
 
     func dueIDs() -> [String] {
-        let now = Date()
-        return cards.filter { $0.value.seen > 0 && $0.value.due <= now }
-            .sorted { $0.value.due < $1.value.due }
+        let cutoff = Store.dueCutoff
+        return cards.filter { $0.value.seen > 0 && $0.value.due < cutoff }
+            .sorted { a, b in
+                if a.value.due != b.value.due { return a.value.due < b.value.due }
+                return a.value.lastAt < b.value.lastAt   // 同一天到期时，越久没看的排前面
+            }
             .map { $0.key }
     }
 
@@ -609,11 +635,12 @@ final class Store: ObservableObject {
     /// 未来 N 天每天到期的数量，第 0 格是“今天（含已逾期）”
     func dueForecast(_ days: Int) -> [(String, Int)] {
         let cal = Calendar.current
-        let now = Date()
+        let today = cal.startOfDay(for: Date())
         let n = max(days, 1)
         var buckets = [Int](repeating: 0, count: n)
         for c in cards.values where c.seen > 0 {
-            let d = cal.dateComponents([.day], from: now, to: c.due).day ?? 0
+            let target = cal.startOfDay(for: c.due)
+            let d = cal.dateComponents([.day], from: today, to: target).day ?? 0
             if d <= 0 {
                 buckets[0] += 1
             } else if d < n {

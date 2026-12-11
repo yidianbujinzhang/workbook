@@ -120,7 +120,12 @@ struct WordBookApp: App {
 
 struct RootView: View {
     @EnvironmentObject var lib: Library
+    @EnvironmentObject var store: Store
+    @Environment(\.scenePhase) private var phase
     @State private var tab = 0
+
+    /// 每分钟自检一次：App 挂在后台/前台跨过晚 12 点也能自动换天
+    private let dayTick = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
 
     var body: some View {
         ZStack {
@@ -144,6 +149,11 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
-        .onAppear { lib.loadIfNeeded() }
+        .onAppear {
+            lib.loadIfNeeded()
+            store.refreshDayIfNeeded()
+        }
+        .onChange(of: phase) { _, _ in store.refreshDayIfNeeded() }
+        .onReceive(dayTick) { _ in store.refreshDayIfNeeded() }
     }
 }

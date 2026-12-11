@@ -128,7 +128,11 @@ enum SM2 {
         if s.ef < 1.3 { s.ef = 1.3 }
         if s.ef > 3.0 { s.ef = 3.0 }
 
-        s.due = Calendar.current.date(byAdding: .day, value: s.interval, to: now) ?? now
+        // 到期按自然日计算：一律归到目标日的 00:00，
+        // 这样「明天复习」= 过了今晚 12 点，白天任何时候打开都能看到
+        let cal = Calendar.current
+        let target = cal.date(byAdding: .day, value: s.interval, to: now) ?? now
+        s.due = cal.startOfDay(for: target)
         return s
     }
 

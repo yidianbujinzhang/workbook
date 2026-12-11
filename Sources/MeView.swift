@@ -358,7 +358,9 @@ struct MeView: View {
             HStack {
                 Text("版本")
                 Spacer()
-                Text("1.0.0").foregroundStyle(.secondary)
+                Text(AppVersion.display)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
             }
             VStack(alignment: .leading, spacing: 5) {
                 Text("词库来源")

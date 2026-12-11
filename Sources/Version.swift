@@ -15,12 +15,12 @@ enum AppVersion {
             ?? fallbackBuild
     }
 
-    /// 展示用，如 1.1.0 (2)
+    /// 展示用，只给版本号本身，如 1.1.0（不带括号、不带构建号）
     static var display: String {
-        "\(short) (\(build))"
+        short
     }
 
     // 由脚本改写，保持与 Resources/Info.plist 同步
-    static let fallbackShort = "1.1.0"
-    static let fallbackBuild = "2"
+    static let fallbackShort = "1.1.1"
+    static let fallbackBuild = "3"
 }

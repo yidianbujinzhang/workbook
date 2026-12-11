@@ -86,7 +86,8 @@ def main():
     cmd = sys.argv[1].lower()
 
     if cmd == "show":
-        print("%s (%s)" % (cur, build))
+        print(cur)
+        print("构建号: %s" % build)
         return
 
     if cmd == "set":
@@ -104,7 +105,7 @@ def main():
         nb = "1"
 
     write_all(text, new, nb)
-    print("%s (%s)  ->  %s (%s)" % (cur, build, new, nb))
+    print("%s  ->  %s   (构建号 %s -> %s)" % (cur, new, build, nb))
     print("已同步: Resources/Info.plist + Sources/Version.swift")
 
 

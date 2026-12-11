@@ -127,4 +127,4 @@ python scripts/bump_version.py set 2.3.1
 2. `Resources/Info.plist` 的 `CFBundleVersion`（每次发版 +1）
 3. `Sources/Version.swift` 的兜底常量
 
-App 内「我的 → 关于 → 版本」通过 `AppVersion.display` 读 Bundle，显示形如 `1.1.0 (2)`，不再写死。
+App 内「我的 → 关于 → 版本」通过 `AppVersion.display` 读 Bundle，只显示版本号本身（如 `1.1.0`），不带括号和构建号，也不再写死。
